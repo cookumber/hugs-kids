@@ -671,7 +671,7 @@ async function onMessage(m, env) {
     return tg(env, "sendMessage", { chat_id: chat, text:
       "Add an item: send a photo (or an album of several photos) with a caption like\nDaisy Twirl Dress | Dresses | 3400 Birr | sizes 2T 3T 4T | stock 3 | exclusive\n(only the name is needed; price, sizes, stock, exclusive and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n" +
       `New items show to VIPs first and to everyone ${earlyHours(env)}h later. Add | now to show one to everyone straight away.\n\n` +
-      "/stats  this week's dashboard\n/sizes 12 2T 3T 4T  change the sizes of #12\n/list  latest items with stock\n/stock 12 5  set item #12 to 5 in stock\n/sold 12  one sold in the shop\n/reservations  open reservations\n/hide 12  hide item #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      "/stats  this week's dashboard\n\nEdit an item (the number is from /list):\n/price 12 1800  change the price of #12\n/rename 12 New name  rename #12\n/cat 12 Dresses  change its category\n/note 12 Soft cotton  add a short description\n/sizes 12 2T 3T 4T  change its sizes\n/stock 12 5  set it to 5 in stock\n/exclusive 12  add the ★ Exclusive tag (/notexclusive 12 removes it)\n/hide 12  hide it  ·  /show 12  show it again\n\n/list  latest items with their numbers\n/sold 12  one sold in the shop\n/reservations  open reservations\n/pending  people waiting\n/vip +2519...  make someone VIP" +
       (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
   if (text === "/stats") return stats(chat, env);
@@ -688,6 +688,25 @@ async function onMessage(m, env) {
     const sizes = parseSizes(mm[2]);
     const r = await env.DB.prepare("UPDATE products SET sizes = ? WHERE id = ?").bind(sizes, +mm[1]).run();
     return tg(env, "sendMessage", { chat_id: chat, text: !r.meta.changes ? `No item #${mm[1]}.` : sizes ? `#${mm[1]} sizes: ${sizes.split(",").join(", ")}` : `#${mm[1]} has no sizes now (one size).` });
+  }
+  /* Edit an item: /price 12 1200 · /rename 12 New name · /cat 12 Dresses · /note 12 Soft cotton */
+  if ((mm = text.match(/^\/(price|rename|name|cat|category|note)(?:@\w+)?\s+#?(\d+)\s*([\s\S]*)$/i))) {
+    const field = { price: "price", rename: "name", name: "name", cat: "category", category: "category", note: "note" }[mm[1].toLowerCase()];
+    let val = mm[3].trim().slice(0, 200);
+    if (field === "name" && !val) return tg(env, "sendMessage", { chat_id: chat, text: "Add the new name, e.g. /rename 12 Daisy Twirl Dress" });
+    if (field === "price") val = /^(none|-|clear)$/i.test(val) ? "" : normPrice(val);
+    const p = await env.DB.prepare("SELECT name FROM products WHERE id = ?").bind(+mm[2]).first();
+    if (!p) return tg(env, "sendMessage", { chat_id: chat, text: `No item #${mm[2]}. Send /list to see the numbers.` });
+    await env.DB.prepare(`UPDATE products SET ${field} = ? WHERE id = ?`).bind(val, +mm[2]).run();
+    const what = { price: "Price", name: "Name", category: "Category", note: "Description" }[field];
+    return tg(env, "sendMessage", { chat_id: chat, text: `#${mm[2]} ${field === "name" ? p.name + " →" : p.name + ":"} ${what} ${val ? "is now " + val : "removed"} 🧸` +
+      (field === "price" ? "\nOnly members see prices. New reservations use the new price." : "") });
+  }
+  if ((mm = text.match(/^\/(exclusive|notexclusive)(?:@\w+)?\s+#?(\d+)/i))) {
+    await ensureClubTables(env);
+    const on = mm[1].toLowerCase() === "exclusive";
+    const r = await env.DB.prepare("UPDATE products SET exclusive = ? WHERE id = ?").bind(on ? 1 : 0, +mm[2]).run();
+    return tg(env, "sendMessage", { chat_id: chat, text: !r.meta.changes ? `No item #${mm[2]}.` : on ? `#${mm[2]} now shows the ★ Exclusive tag.` : `#${mm[2]} no longer shows the Exclusive tag.` });
   }
   if ((mm = text.match(/^\/(hide|show) (\d+)/))) {
     await env.DB.prepare("UPDATE products SET hidden = ? WHERE id = ?").bind(mm[1] === "hide" ? 1 : 0, +mm[2]).run();
@@ -809,7 +828,8 @@ async function addProduct(m, env) {
     : early ? `VIPs see it now (alert in about 10 minutes), everyone else from ${fmtTime(publicAt)}.`
     : "Everyone sees it now. Alert goes out in about 10 minutes.") +
     (sizes ? `\nSizes: ${sizes.split(",").join(", ")}` : "\nNo sizes given (one size). /sizes " + r.id + " 2T 3T 4T adds them.") +
-    (exclusive ? "\nMarked as an exclusive import." : "");
+    (exclusive ? "\nMarked as an exclusive import." : "") +
+    `\nTo fix something: /price ${r.id} 1800 · /rename ${r.id} New name · /help for more.`;
   if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
   return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${group ? " with all album photos" : ""} 🧸\n${drop}` });
 }
