@@ -35,11 +35,30 @@ const normPrice = (p) => {
   return /^\d[\d,.]*$/.test(p) ? `${Number(p.replace(/,/g, "")).toLocaleString("en-US")} Birr` : p;
 };
 
+
+/* The base tables, created on first use, so there is nothing to paste into the D1 console. */
+const BASE_SQL = [
+  `CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER UNIQUE NOT NULL, phone TEXT, name TEXT, status TEXT NOT NULL DEFAULT 'pending', tier TEXT NOT NULL DEFAULT 'customer', created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS login_tokens (token TEXT PRIMARY KEY, device_id TEXT NOT NULL, tg_id INTEGER, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, label TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, price TEXT, note TEXT, min_tier TEXT NOT NULL DEFAULT 'customer', photo_key TEXT, hidden INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS views (user_id INTEGER NOT NULL, ts INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS views_user_ts ON views (user_id, ts)`,
+];
+let baseReady = false;
+async function ensureBase(env) {
+  if (baseReady) return;
+  await env.DB.batch(BASE_SQL.map((q) => env.DB.prepare(q)));
+  baseReady = true;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname.replace(/\/{2,}/g, "/");
     try {
+      await ensureBase(env);
       if (p === "/tg/" + env.WEBHOOK_SECRET && req.method === "POST") return telegram(await req.json(), env);
       if (p === "/setup") return setup(url, env);
       if (p === "/api/auth/start" && req.method === "POST") return authStart(req, env);
@@ -71,6 +90,7 @@ export default {
 
   // See [triggers] in wrangler.toml.
   async scheduled(event, env) {
+    await ensureBase(env);
     await ensureClubTables(env);
     if (event.cron === "0 6 * * *") return dailyHolds(env);
     // Every minute: announce new items, then send queued alerts.
