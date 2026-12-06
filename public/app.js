@@ -94,20 +94,7 @@
   }
 
   var SAVED = "__saved", MINE = "__mine";
-  var query = "", sizeF = "";
-  // Kids sizes in the order parents expect.
-  var SIZE_ORDER = ["0-3m","3-6m","6-9m","6-12m","9-12m","12-18m","18-24m","1T","2T","3T","4T","4-5","5-6","6-7","7-8","8-9","9-10","10-11","11-12","12-13","13-14"];
-  function sizeRank(x) { var i = SIZE_ORDER.indexOf(String(x).toLowerCase().replace("t", "T")); if (i < 0) i = SIZE_ORDER.indexOf(x); return i < 0 ? 100 + (parseFloat(x) || 0) : i; }
-  function buildSizeChips() {
-    var all = [];
-    items.forEach(function (i) { (i.sizes || []).forEach(function (z) { if (all.indexOf(z) < 0) all.push(z); }); });
-    all.sort(function (a, b) { return sizeRank(a) - sizeRank(b); });
-    if (all.indexOf(sizeF) < 0) sizeF = "";
-    $("sizechips").innerHTML = [["", "Any size"]].concat(all.map(function (z) { return [z, z]; })).map(function (c) {
-      return '<button type="button" class="chip' + (c[0] === sizeF ? " is-on" : "") + '" data-z="' + esc(c[0]) + '">' + esc(c[1]) + "</button>";
-    }).join("");
-    $("sizechips").hidden = all.length < 2;
-  }
+  var query = "";
   function activeChip() {
     var on = document.querySelector(".chip.is-on");
     return on ? on.getAttribute("data-c") : "All";
@@ -134,17 +121,15 @@
   }
 
   function render(cat) {
-    buildSizeChips();
     var list = cat === "All" ? items
       : cat === SAVED ? items.filter(function (i) { return i.wished; })
       : cat === MINE ? items.filter(function (i) { return i.my_reservation; })
       : items.filter(function (i) { return i.category === cat; });
-    if (sizeF) list = list.filter(function (i) { return !(i.sizes || []).length || i.sizes.indexOf(sizeF) >= 0; });
     if (query) {
       var q = query.toLowerCase();
       list = list.filter(function (i) { return (i.name + " " + (i.category || "") + " " + (i.sizes || []).join(" ") + " " + (i.colors || []).join(" ")).toLowerCase().indexOf(q) >= 0; });
     }
-    $("empty").textContent = query || sizeF ? "Nothing matches. Message us and we'll check the back room." : "Nothing here yet. New arrivals are on their way 🧸";
+    $("empty").textContent = query ? "Nothing matches. Message us and we'll check the back room." : "Nothing here yet. New arrivals are on their way 🧸";
     $("empty").hidden = list.length > 0;
     $("grid").innerHTML = list.map(function (i) {
       return '<button type="button" class="card" data-id="' + i.id + '">' +
@@ -155,7 +140,7 @@
         (i.wished ? '<span class="heart" aria-label="Saved">♥</span>' : "") +
         (i.my_reservation ? '<span class="tag tag--mine">' + (i.my_reservation.status === "confirmed" ? "Held for you" : "Awaiting confirmation") + "</span>"
           : "") +
-        ((i.photos || []).length > 1 ? '<span class="count">' + i.photos.length + " photos</span>" : "") +
+        ((i.photos || []).length > 1 && !i.my_reservation ? '<span class="count">' + i.photos.length + " photos</span>" : "") +
         '<span class="card__name">' + esc(i.name) + "</span>" +
         (i.price ? '<span class="card__price">' + esc(i.price) + "</span>" : "") +
         ((i.sizes || []).length ? '<span class="card__sizes">' + esc(i.sizes.join(" · ")) + "</span>" : "") +
@@ -170,11 +155,6 @@
   $("res-gift").addEventListener("change", function () { $("res-giftbox").hidden = !this.checked; });
 
   $("res-size").addEventListener("change", function () { $("res-error").hidden = true; });
-  $("sizechips").addEventListener("click", function (e) {
-    var b = e.target.closest("[data-z]"); if (!b) return;
-    sizeF = b.getAttribute("data-z");
-    render(activeChip());
-  });
   $("q").addEventListener("input", function () { query = this.value.trim(); render(activeChip()); });
 
   $("chips").addEventListener("click", function (e) {

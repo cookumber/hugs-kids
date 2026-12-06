@@ -1,5 +1,5 @@
 // Caches only the app shell so it opens fast. Photos and the collection are never cached.
-const V = "hugs-kids-v2";
+const V = "hugs-kids-v3";
 const SHELL = ["/", "/app.css", "/app.js", "/img/bear.svg", "/img/icon.svg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {

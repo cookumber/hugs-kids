@@ -48,9 +48,7 @@ button, select { font: inherit; color: inherit; }
 .search input { width: 100%; font: inherit; font-size: 16px; padding: 11px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card); color: var(--ink); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 12px 16px 2px; scrollbar-width: none; max-width: 1100px; margin: 0 auto; }
 .chips::-webkit-scrollbar { display: none; }
-.chips--sizes { padding-top: 6px; }
 .chip { flex: none; min-height: 40px; padding: 7px 14px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-size: 14px; font-weight: 800; color: var(--ink); cursor: pointer; }
-.chips--sizes .chip { min-height: 36px; padding: 5px 12px; font-size: 13px; }
 .chip.is-on { background: var(--ink); color: #fff; border-color: var(--ink); }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); max-width: 1100px; margin: 0 auto; }
 @media (min-width: 700px) { .grid { grid-template-columns: repeat(3, 1fr); gap: 16px; } }
