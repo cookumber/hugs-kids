@@ -47,7 +47,7 @@ Members can also mark a reservation as a gift, so someone else picks it up with 
 1. **Telegram bot:** in Telegram, message **@BotFather**, send `/newbot`, name it (e.g. *Hugs Kids*, username like `HugsKidsBot`). Keep the token it gives you private.
 2. **Cloudflare:** create a free account at dash.cloudflare.com.
 3. **Database + storage:** in the dashboard create a D1 database named `hugs-kids` and a KV namespace named `hugs-kids-photos`. Copy their IDs into `wrangler.toml` (replace `PASTE-D1-DATABASE-ID-HERE` and `PASTE-KV-NAMESPACE-ID-HERE`).
-   Then open the D1 database → Console, paste the contents of `schema-console.sql` (one line), and run it.
+   The app creates its tables by itself the first time it runs.
 4. **Your details:** in `wrangler.toml`, set `BOT_USERNAME` and your Telebirr or bank details. Shop address, phone, hours and location are already filled in.
 5. **Deploy:** Workers & Pages → Create → Import a repository → pick `hugs-kids`, leave the root directory empty. Deploy. Cloudflare shows the app's address (`https://hugs-kids.<your-account>.workers.dev`); put it in `CLUB_URL`.
 6. **Secrets:** in the worker's Settings → Variables, add `BOT_TOKEN` (from BotFather) and `WEBHOOK_SECRET` (any long random text).

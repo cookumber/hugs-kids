@@ -14,12 +14,12 @@ directory = "./public"
 [[d1_databases]]
 binding = "DB"
 database_name = "hugs-kids"
-database_id = "PASTE-D1-DATABASE-ID-HERE"
+database_id = "6ae5c012-5dd8-41a4-8182-adf54c9a424e"
 
 # Photos live in Workers KV (free plan, no card needed). Only approved members can load them.
 [[kv_namespaces]]
 binding = "PHOTOS"
-id = "PASTE-KV-NAMESPACE-ID-HERE"
+id = "860f51c9580b4a078fd5aca22d395941"
 
 [vars]
 BOT_USERNAME = ""                      # your bot's username without @, e.g. HugsKidsBot
