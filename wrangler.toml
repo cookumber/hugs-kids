@@ -22,11 +22,11 @@ binding = "PHOTOS"
 id = "860f51c9580b4a078fd5aca22d395941"
 
 [vars]
-BOT_USERNAME = ""                      # your bot's username without @, e.g. HugsKidsBot
+BOT_USERNAME = "HugsKidsBot"           # the bot's username without @
 SHOP_PLACE = "Town Square Mall, 1st Floor, Shop 102, 22 Mazoria"   # where people pick up and try on
 SHOP_PHONE = "+251 911 899 242"        # shown in the app and bot messages
 SHOP_HOURS = "Monday to Saturday, 9 am to 8 pm"
-CLUB_URL = ""                          # the app's address once deployed, e.g. https://hugs-kids.yourname.workers.dev
+CLUB_URL = "https://hugs-kids.cookumber.workers.dev"
 SCRAPE_LIMIT = "120"                   # photo views allowed per 10 minutes before an account is paused
 MAX_DEVICES = "2"
 HOLD_DAYS = "0"                        # 0 = keep paid items until they are picked up, and never mention a deadline
