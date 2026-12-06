@@ -29,6 +29,19 @@ const parseSizes = (txt) => {
   const list = String(txt || "").split(/[,\s/]+/).map((x) => x.trim().replace(/–/g, "-")).filter(Boolean).slice(0, 20);
   return list.length ? [...new Set(list)].join(",") : null;
 };
+// "pink grey" or "light pink, navy" -> "Pink,Grey" / "Light pink,Navy". Empty -> null (one color).
+const parseColors = (txt) => {
+  txt = String(txt || "").trim();
+  const list = (txt.includes(",") ? txt.split(",") : txt.split(/[\s/]+/))
+    .map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean).slice(0, 12)
+    .map((x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase().slice(0, 24));
+  return list.length ? [...new Set(list)].join(",") : null;
+};
+// "Daisy dress (size 3T, Pink)"
+const itemLabel = (name, size, color) => {
+  const v = [size ? "size " + size : "", color || ""].filter(Boolean).join(", ");
+  return v ? `${name} (${v})` : name;
+};
 // "3400" -> "3,400 Birr"; anything with words is kept as written.
 const normPrice = (p) => {
   p = String(p || "").trim();
@@ -109,13 +122,13 @@ async function dailyHolds(env) {
   const t = now();
   const every = remindDays(env) * DAY - 3600;
   const { results: waiting } = await env.DB.prepare(
-    `SELECT r.id, r.user_id, r.hold_until, r.gift_name, r.size, p.name pname, u.tg_id FROM reservations r
+    `SELECT r.id, r.user_id, r.hold_until, r.gift_name, r.size, r.color, p.name pname, u.tg_id FROM reservations r
      JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
      WHERE r.status = 'confirmed' AND r.delivery = 0 AND COALESCE(r.last_reminded, r.created_at) < ?`
   ).bind(t - every).all();
   for (const r of waiting) {
     const forWho = r.gift_name ? ` for ${r.gift_name}` : "";
-    const item = `${r.pname}${r.size ? " (size " + r.size + ")" : ""}`;
+    const item = itemLabel(r.pname, r.size, r.color);
     const open = hours(env) ? ` We're open ${hours(env)}.` : "";
     const until = r.hold_until && holdDays(env) ? ` It's held until ${fmtDay(r.hold_until)}.` : "";
     const body = `${item}${forWho} is ready for you at ${place(env)}.${until}${open} Pickup code #${r.id}.`;
@@ -191,6 +204,9 @@ async function ensureClubTables(env) {
     "ALTER TABLE reservations ADD COLUMN del_phone TEXT",
     "ALTER TABLE reservations ADD COLUMN del_fee INTEGER",
     "ALTER TABLE reservations ADD COLUMN last_reminded INTEGER",
+    // Colors ("Pink,Grey"); with an album, photo n shows color n.
+    "ALTER TABLE products ADD COLUMN colors TEXT",
+    "ALTER TABLE reservations ADD COLUMN color TEXT",
   ];
   for (const c of cols) { try { await env.DB.prepare(c).run(); } catch (e) { /* already there */ } }
   clubTablesReady = true;
@@ -459,20 +475,20 @@ async function catalog(s, env) {
   await ensureClubTables(env);
   const t = now();
   const { results } = await env.DB.prepare(
-    "SELECT id, name, category, price, note, min_tier, photo_key, created_at, public_at, sizes, exclusive FROM products WHERE hidden = 0 ORDER BY id DESC"
+    "SELECT id, name, category, price, note, min_tier, photo_key, created_at, public_at, sizes, colors, exclusive FROM products WHERE hidden = 0 ORDER BY id DESC"
   ).all();
   const items = results.filter((r) => canSee(s, r, t));
   const { results: wished } = await env.DB.prepare("SELECT product_id FROM wishlist WHERE user_id = ?").bind(s.id).all();
   const wishSet = new Set(wished.map((w) => w.product_id));
   await ensureAlbumTables(env);
   const { results: extra } = await env.DB.prepare(
-    "SELECT a.product_id, p.photo_key FROM product_albums a JOIN album_photos p ON p.media_group = a.media_group ORDER BY p.created_at"
+    "SELECT a.product_id, p.photo_key FROM product_albums a JOIN album_photos p ON p.media_group = a.media_group ORDER BY p.created_at, p.rowid"
   ).all();
   const byId = {};
   for (const e of extra) (byId[e.product_id] = byId[e.product_id] || []).push(e.photo_key);
   await ensureReservationTables(env);
   const { results: mine } = await env.DB.prepare(
-    "SELECT id, product_id, status, hold_until, gift_name, size, delivery, del_address FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
+    "SELECT id, product_id, status, hold_until, gift_name, size, color, delivery, del_address FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
   ).bind(s.id).all();
   const mineBy = {};
   for (const r of mine) mineBy[r.product_id] = r;
@@ -481,7 +497,7 @@ async function catalog(s, env) {
     it.available = avail[it.id] ?? 0;
     if (it.available <= 0) it.reserved = true;
     const r = mineBy[it.id];
-    if (r) it.my_reservation = { id: r.id, status: r.status, hold_until: r.hold_until, gift_name: r.gift_name || null, size: r.size || null, delivery: !!r.delivery, del_address: r.del_address || null };
+    if (r) it.my_reservation = { id: r.id, status: r.status, hold_until: r.hold_until, gift_name: r.gift_name || null, size: r.size || null, color: r.color || null, delivery: !!r.delivery, del_address: r.del_address || null };
     it.wished = wishSet.has(it.id);
     // VIP early access: still hidden from everyone else until public_at.
     if (it.min_tier !== "vip" && it.public_at > t) it.early_until = it.public_at;
@@ -489,6 +505,10 @@ async function catalog(s, env) {
     it.sizes = it.sizes ? it.sizes.split(",") : [];
     it.exclusive = !!it.exclusive;
     it.photos = [it.photo_key].concat((byId[it.id] || []).filter((k) => k !== it.photo_key));
+    it.colors = it.colors ? it.colors.split(",") : [];
+    // Album sent in color order: photo n is color n (in the order they were sent).
+    const album = byId[it.id] || [];
+    if (it.colors.length > 1 && album.length >= it.colors.length) it.color_photos = it.colors.map((_, n) => album[n]);
   }
   return json({ me: { name: s.name, phone: s.phone, tier: s.tier }, items, early_hours: earlyHours(env) });
 }
@@ -669,9 +689,9 @@ async function onMessage(m, env) {
   if (m.photo) return addProduct(m, env);
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
-      "Add an item: send a photo (or an album of several photos) with a caption like\nDaisy Twirl Dress | Dresses | 3400 Birr | sizes 2T 3T 4T | stock 3 | exclusive\n(only the name is needed; price, sizes, stock, exclusive and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n" +
+      "Add an item: send a photo (or an album of several photos) with a caption like\nDaisy Twirl Dress | Dresses | 3400 Birr | sizes 2T 3T 4T | colors pink grey | stock 3 | exclusive\n(only the name is needed; price, sizes, colors, stock, exclusive and vip are optional; for a photo of each color, send an album with the photos in the same order as the colors; stock is 1 if left out; put the caption on one photo of an album)\n" +
       `New items show to VIPs first and to everyone ${earlyHours(env)}h later. Add | now to show one to everyone straight away.\n\n` +
-      "/stats  this week's dashboard\n\nEdit an item (the number is from /list):\n/price 12 1800  change the price of #12\n/rename 12 New name  rename #12\n/cat 12 Dresses  change its category\n/note 12 Soft cotton  add a short description\n/sizes 12 2T 3T 4T  change its sizes\n/stock 12 5  set it to 5 in stock\n/exclusive 12  add the ★ Exclusive tag (/notexclusive 12 removes it)\n/hide 12  hide it  ·  /show 12  show it again\n\n/list  latest items with their numbers\n/sold 12  one sold in the shop\n/reservations  open reservations\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      "/stats  this week's dashboard\n\nEdit an item (the number is from /list):\n/price 12 1800  change the price of #12\n/rename 12 New name  rename #12\n/cat 12 Dresses  change its category\n/note 12 Soft cotton  add a short description\n/sizes 12 2T 3T 4T  change its sizes\n/colors 12 pink grey  set its colors (/colors 12 none removes them)\n/stock 12 5  set it to 5 in stock\n/exclusive 12  add the ★ Exclusive tag (/notexclusive 12 removes it)\n/hide 12  hide it  ·  /show 12  show it again\n\n/list  latest items with their numbers\n/sold 12  one sold in the shop\n/reservations  open reservations\n/pending  people waiting\n/vip +2519...  make someone VIP" +
       (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
   if (text === "/stats") return stats(chat, env);
@@ -680,8 +700,8 @@ async function onMessage(m, env) {
     const avail = await availability(env);
     await ensureClubTables(env);
     const t = now();
-    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at, sizes, exclusive FROM products ORDER BY id DESC LIMIT 30").all();
-    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.sizes ? " · " + r.sizes.split(",").join(" ") : ""}${r.exclusive ? " · exclusive" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No items yet." });
+    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at, sizes, colors, exclusive FROM products ORDER BY id DESC LIMIT 30").all();
+    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.sizes ? " · " + r.sizes.split(",").join(" ") : ""}${r.colors ? " · " + r.colors.split(",").join(" / ") : ""}${r.exclusive ? " · exclusive" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No items yet." });
   }
   if ((mm = text.match(/^\/sizes (\d+)\s*(.*)$/))) {
     await ensureClubTables(env);
@@ -708,6 +728,12 @@ async function onMessage(m, env) {
     const r = await env.DB.prepare("UPDATE products SET exclusive = ? WHERE id = ?").bind(on ? 1 : 0, +mm[2]).run();
     return tg(env, "sendMessage", { chat_id: chat, text: !r.meta.changes ? `No item #${mm[2]}.` : on ? `#${mm[2]} now shows the ★ Exclusive tag.` : `#${mm[2]} no longer shows the Exclusive tag.` });
   }
+  if ((mm = text.match(/^\/colou?rs(?:@\w+)?\s+#?(\d+)\s*(.*)$/i))) {
+    await ensureClubTables(env);
+    const colors = /^(none|-|clear)$/i.test(mm[2].trim()) ? null : parseColors(mm[2]);
+    const r = await env.DB.prepare("UPDATE products SET colors = ? WHERE id = ?").bind(colors, +mm[1]).run();
+    return tg(env, "sendMessage", { chat_id: chat, text: !r.meta.changes ? `No item #${mm[1]}.` : colors ? `#${mm[1]} colors: ${colors.split(",").join(", ")} 🎨` : `#${mm[1]} has no color choice now.` });
+  }
   if ((mm = text.match(/^\/(hide|show) (\d+)/))) {
     await env.DB.prepare("UPDATE products SET hidden = ? WHERE id = ?").bind(mm[1] === "hide" ? 1 : 0, +mm[2]).run();
     return tg(env, "sendMessage", { chat_id: chat, text: `#${mm[2]} is now ${mm[1] === "hide" ? "hidden" : "visible"}.` });
@@ -733,14 +759,14 @@ async function onMessage(m, env) {
   if (text === "/reservations") {
     await ensureClubTables(env);
     const { results } = await env.DB.prepare(
-      `SELECT r.id, r.status, r.txn, r.size, r.delivery, r.del_address, r.del_area, r.hold_until, r.gift_name, r.gift_phone, p.name pname, u.name, u.phone FROM reservations r
+      `SELECT r.id, r.status, r.txn, r.size, r.color, r.delivery, r.del_address, r.del_area, r.hold_until, r.gift_name, r.gift_phone, p.name pname, u.name, u.phone FROM reservations r
        JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
        WHERE r.status IN ('pending','confirmed') ORDER BY r.id DESC`
     ).all();
     if (!results.length) return tg(env, "sendMessage", { chat_id: chat, text: "No open reservations." });
     for (const r of results) {
       await tg(env, "sendMessage", { chat_id: chat,
-        text: `#${r.id} ${r.pname}${r.size ? " · size " + r.size : ""}${r.delivery ? " · 🛵 " + (r.del_address || r.del_area || "delivery") : ""} · ${who(r)}${r.gift_name ? ` · 🎁 for ${r.gift_name} (${r.gift_phone})` : ""} · ${r.status === "pending" ? "waiting for you" + (r.txn ? " (txn " + r.txn + ")" : "") : "held"}`,
+        text: `#${r.id} ${r.pname}${r.size ? " · size " + r.size : ""}${r.color ? " · " + r.color : ""}${r.delivery ? " · 🛵 " + (r.del_address || r.del_area || "delivery") : ""} · ${who(r)}${r.gift_name ? ` · 🎁 for ${r.gift_name} (${r.gift_phone})` : ""} · ${r.status === "pending" ? "waiting for you" + (r.txn ? " (txn " + r.txn + ")" : "") : "held"}`,
         reply_markup: resButtons(r.id, r.status, !!r.txn, !!r.delivery) });
     }
     return;
@@ -811,6 +837,10 @@ async function addProduct(m, env) {
   const sizeIdx = parts.findIndex((x, i) => i > 0 && /^sizes?\b/i.test(x));
   const sizes = sizeIdx > 0 ? parseSizes(parts[sizeIdx].replace(/^sizes?\s*:?/i, "")) : null;
   if (sizeIdx > 0) parts.splice(sizeIdx, 1);
+  // "colors pink grey" or "colours: light pink, navy"
+  const colorIdx = parts.findIndex((x, i) => i > 0 && /^colou?rs?\b/i.test(x));
+  const colors = colorIdx > 0 ? parseColors(parts[colorIdx].replace(/^colou?rs?\s*:?/i, "")) : null;
+  if (colorIdx > 0) parts.splice(colorIdx, 1);
   const stockRe = /^(?:stock|qty|x)\s*(\d+)$|^(\d+)\s*(?:pcs?|items|in stock)$/i;
   const stockPart = parts.find((x) => stockRe.test(x));
   const stockM = stockPart ? stockPart.match(stockRe) : null;
@@ -821,13 +851,14 @@ async function addProduct(m, env) {
   const early = vip || nowFlag > 0 ? 0 : earlyHours(env);
   const publicAt = t + early * 3600;
   const r = await env.DB.prepare(
-    `INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at, public_at, vip_announced, public_announced, sizes, exclusive)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?) RETURNING id`
-  ).bind(rest[0], rest[1] || "", normPrice(rest[2]), vip ? "vip" : "customer", key, stock, t, publicAt, vip ? 1 : 0, sizes, exclusive).first();
+    `INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at, public_at, vip_announced, public_announced, sizes, exclusive, colors)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) RETURNING id`
+  ).bind(rest[0], rest[1] || "", normPrice(rest[2]), vip ? "vip" : "customer", key, stock, t, publicAt, vip ? 1 : 0, sizes, exclusive, colors).first();
   const drop = (vip ? "VIP only. VIPs get an alert in about 10 minutes."
     : early ? `VIPs see it now (alert in about 10 minutes), everyone else from ${fmtTime(publicAt)}.`
     : "Everyone sees it now. Alert goes out in about 10 minutes.") +
     (sizes ? `\nSizes: ${sizes.split(",").join(", ")}` : "\nNo sizes given (one size). /sizes " + r.id + " 2T 3T 4T adds them.") +
+    (colors ? `\nColors: ${colors.split(",").join(", ")}` + (group && colors.includes(",") ? " (send the album photos in the same order as the colors so each color shows its own photo)" : "") : "") +
     (exclusive ? "\nMarked as an exclusive import." : "") +
     `\nTo fix something: /price ${r.id} 1800 · /rename ${r.id} New name · /help for more.`;
   if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
@@ -911,6 +942,7 @@ async function reserve(s, req, env) {
   const txn = paid ? String(form.get("txn") || "").trim().slice(0, 80) : "";
   const file = paid ? form.get("proof") : null;
   const size = String(form.get("size") || "").trim().slice(0, 20);
+  const color = String(form.get("color") || "").trim().slice(0, 24);
   // Delivery: either the member's location or an area from the list.
   const dcfg = deliveryConfig(env);
   const delivery = dcfg.on && form.get("delivery") === "1";
@@ -943,6 +975,8 @@ async function reserve(s, req, env) {
   if (!p || !canSee(s, p)) return json({ error: "not found" }, 404);
   const sizes = p.sizes ? p.sizes.split(",") : [];
   if (sizes.length && !sizes.includes(size)) return json({ error: "Please choose a size." }, 400);
+  const colors = p.colors ? p.colors.split(",") : [];
+  if (colors.length && !colors.includes(color)) return json({ error: "Please choose a color." }, 400);
   const avail = await availability(env);
   if ((avail[productId] ?? 0) <= 0) return json({ error: "Sorry, this item has just sold out." }, 409);
   const already = await env.DB.prepare("SELECT id FROM reservations WHERE product_id = ? AND user_id = ? AND status IN ('pending','confirmed')").bind(productId, s.id).first();
@@ -955,15 +989,15 @@ async function reserve(s, req, env) {
   if (paid) await env.PHOTOS.put(proofKey, buf);
   const amount = paid ? amountFor(env, p.price, del ? del.fee : 0) : (del ? `${birr(del.fee)} delivery` : "");
   const r = await env.DB.prepare(
-    `INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at, gift_name, gift_phone, gift_note, size,
+    `INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at, gift_name, gift_phone, gift_note, size, color,
        delivery, del_lat, del_lng, del_area, del_address, del_phone, del_fee)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-  ).bind(productId, s.id, txn || null, proofKey, amount, now(), giftName || null, giftPhone || null, giftNote || null, size || null,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+  ).bind(productId, s.id, txn || null, proofKey, amount, now(), giftName || null, giftPhone || null, giftNote || null, size || null, (colors.length && color) || null,
     del ? 1 : 0, del ? del.lat : null, del ? del.lng : null, del ? del.area : null, del ? del.address : null, del ? del.phone : null, del ? del.fee : null).first();
   await stockChanged(env, productId);
 
   const giftLine = gift ? `\n🎁 Gift: ${giftName} (${giftPhone}) picks it up${giftNote ? `\nNote: ${giftNote}` : ""}` : "";
-  const sizeLine = size ? ` · size ${size}` : "";
+  const sizeLine = (size ? ` · size ${size}` : "") + (colors.length && color ? ` · 🎨 ${color}` : "");
   const delLine = del ? `\n🛵 Deliver to: ${del.address}${del.area ? " (" + del.area + ")" : ""} · about ${del.km.toFixed(1)} km · fee ${birr(del.fee)}` +
     (del.lat != null ? `\nMap: https://maps.google.com/?q=${del.lat.toFixed(6)},${del.lng.toFixed(6)}` : "") +
     `\nPhone for delivery: ${del.phone || s.phone}` : "";
@@ -1011,7 +1045,7 @@ async function onReservationButton(q, env, id, action) {
       ? `${r.gift_name} can pick it up at ${place(env)}${date ? " until " + date : ""}. They just give the name and pickup code #${r.id}.${open}`
       : `It's ready for you at ${place(env)}${date ? " until " + date : ""}. Pickup code #${r.id}.${open}`;
     const what = r.txn ? "Payment confirmed" : "Reserved for you";
-    const item = `${r.pname}${r.size ? " (size " + r.size + ")" : ""}`;
+    const item = itemLabel(r.pname, r.size, r.color);
     await tg(env, "sendMessage", { chat_id: r.tg_id, text: `🧸 ${what}! ${item}${r.gift_name ? " (gift)" : ""}. ${pickup}` });
     await pushUser(env, r.user_id, { title: `${what} 🧸`, body: `${item}: ${pickup}`, url: "/?mine=1", tag: "res-" + r.id, urgent: true });
     await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: resButtons(r.id, "confirmed", !!r.txn, !!r.delivery) });

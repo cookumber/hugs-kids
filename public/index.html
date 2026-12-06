@@ -89,6 +89,7 @@
       <p class="price" id="v-price"></p>
       <p class="muted" id="v-note"></p>
       <div class="sizes" id="v-sizes-wrap" hidden><p class="eyebrow">Sizes</p><div class="sizes__list" id="v-sizes"></div></div>
+      <div class="colors" id="v-colors-wrap" hidden><p class="eyebrow">Colors<span id="v-color-name"></span></p><div class="swatches" id="v-colors" role="radiogroup" aria-label="Colors"></div></div>
       <p class="res-status" id="v-status" hidden></p>
       <button class="btn btn--main" type="button" id="v-reserve" hidden>Reserve to try in store</button>
       <button class="btn btn--ghost wish" type="button" id="v-wish"><span class="wish__heart">♡</span> <span id="v-wish-text">Save to my wishlist</span></button>
@@ -97,6 +98,7 @@
         <label id="res-size-wrap" hidden>Size
           <select id="res-size"></select>
         </label>
+        <div class="res-colors" id="res-color-wrap" hidden><span class="res-colors__lbl">Color<b id="res-color-name"></b></span><div class="swatches" id="res-colors" role="radiogroup" aria-label="Color"></div></div>
         <div class="howget" id="res-how" hidden>
           <label class="check"><input type="radio" name="how" value="pickup" checked> Pick up at the shop</label>
           <label class="check"><input type="radio" name="how" value="deliver"> 🛵 Deliver to me</label>
