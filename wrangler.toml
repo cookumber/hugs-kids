@@ -1,0 +1,47 @@
+# Hugs Kids Club: members-only app on Cloudflare's free plan. No domain needed:
+# Cloudflare gives it a free address like https://hugs-kids.<your-account>.workers.dev
+name = "hugs-kids"
+main = "src/index.js"
+compatibility_date = "2025-10-01"
+workers_dev = true
+keep_vars = true
+# Later, with your own domain, add for example:
+# routes = [{ pattern = "app.hugskids.com", custom_domain = true }]
+
+[assets]
+directory = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hugs-kids"
+database_id = "PASTE-D1-DATABASE-ID-HERE"
+
+# Photos live in Workers KV (free plan, no card needed). Only approved members can load them.
+[[kv_namespaces]]
+binding = "PHOTOS"
+id = "PASTE-KV-NAMESPACE-ID-HERE"
+
+[vars]
+BOT_USERNAME = ""                      # your bot's username without @, e.g. HugsKidsBot
+SHOP_PLACE = "our shop on Bole Road"   # where people pick up and try on (PLACEHOLDER: confirm)
+SHOP_PHONE = "+251 911 000 000"        # shown in the app and bot messages (PLACEHOLDER: confirm)
+CLUB_URL = ""                          # the app's address once deployed, e.g. https://hugs-kids.yourname.workers.dev
+SCRAPE_LIMIT = "120"                   # photo views allowed per 10 minutes before an account is paused
+MAX_DEVICES = "2"
+HOLD_DAYS = "2"                        # days a reserved item is kept aside
+EARLY_HOURS = "24"                     # VIPs see new items this many hours before everyone else (0 = off)
+
+# Reservations: with both payment fields empty, members reserve for free to try in store.
+# Fill in Telebirr or a bank account to ask for payment (or a deposit) before you hold an item.
+PAY_TELEBIRR = ""                      # e.g. "0911 000 000 (Aman ...)"
+PAY_BANKS = ""                         # e.g. "CBE 1000123456789 (Aman ...)". Separate several with ;
+DEPOSIT_PERCENT = "100"                # 100 = full payment, 30 = 30% deposit
+
+# Secrets (set in the Cloudflare dashboard, never commit them):
+#   BOT_TOKEN       from @BotFather
+#   ADMIN_CHAT_ID   your own Telegram chat id (the bot tells you with /whoami)
+#   WEBHOOK_SECRET  any long random text
+
+[triggers]
+# 9:00 AM Addis Ababa: hold reminders. Every minute: new-arrival alerts and the alert queue.
+crons = ["0 6 * * *", "* * * * *"]
