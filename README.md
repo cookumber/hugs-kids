@@ -27,10 +27,13 @@ Only the name is needed. The second part is the category (it becomes a filter in
 
 Other commands: `/list`, `/hide 12`, `/show 12`, `/stock 12 5`, `/sold 12`, `/reservations`, `/pending`, `/vip +2519…`, `/stats`, `/help`.
 
-## Reservations: reserve to try in store
-With no payment accounts set (the default), members reserve for free: they pick a size and tap **Reserve it**. You get the request in Telegram with the size and their phone number. Put it aside, tap **✅ Confirm hold**, and they get a message and an alert. It's held for `HOLD_DAYS` (2) days. The bot reminds you each morning about holds that ran out, with **Collected / Release item** buttons. Collected lowers the stock by one.
+## Reservations, payment and delivery
+Members pick a size, then **Pick up at the shop** or **🛵 Deliver to me**.
 
-If you'd rather take payment or a deposit first, fill in `PAY_TELEBIRR` (and/or `PAY_BANKS`) and `DEPOSIT_PERCENT` in `wrangler.toml`. Members then send the transaction number and a screenshot, and you confirm after checking your Telebirr or bank app.
+- **Payment in full:** fill in `PAY_TELEBIRR` (and/or `PAY_BANKS`) in `wrangler.toml`. Members pay the item, plus delivery if they chose it, and send the transaction number and a screenshot. You check your Telebirr or bank app, then tap **✅ Confirm payment**. With both empty, members reserve without paying first.
+- **Pickup:** items are kept until they're collected (`HOLD_DAYS = "0"`, no deadline is ever mentioned). Every `REMIND_DAYS` (3) days at 9 AM the member gets a reminder that their item is waiting, with your hours and the pickup code, and an offer to deliver instead. Tap **Collected** when they pick it up (stock goes down by one).
+- **Delivery:** the member taps **Use my location** (or picks their area from a list) and types the address. The fee is `DELIVERY_BASE` + `DELIVERY_PER_KM` × straight-line km from the shop, rounded to 50 Birr: 100 + 30/km, so about 150 Birr nearby, 250 Birr to Civil Service University (5 km), 350 to Kotebe or Summit, up to 15 km (`DELIVERY_MAX_KM`). Your Telegram message shows the address, a map link, the distance, the fee and the phone number to call. Tap **Delivered** when it's done. Each morning the bot lists confirmed deliveries not yet marked delivered.
+- Set `SHOP_LAT` / `SHOP_LNG` to the shop's exact spot (in Google Maps, long-press the shop and copy the two numbers). Set `DELIVERY = "off"` to hide delivery.
 
 Members can also mark a reservation as a gift, so someone else picks it up with the name and pickup code.
 
@@ -45,7 +48,7 @@ Members can also mark a reservation as a gift, so someone else picks it up with 
 2. **Cloudflare:** create a free account at dash.cloudflare.com.
 3. **Database + storage:** in the dashboard create a D1 database named `hugs-kids` and a KV namespace named `hugs-kids-photos`. Copy their IDs into `wrangler.toml` (replace `PASTE-D1-DATABASE-ID-HERE` and `PASTE-KV-NAMESPACE-ID-HERE`).
    Then open the D1 database → Console, paste the contents of `schema-console.sql` (one line), and run it.
-4. **Your details:** in `wrangler.toml`, set `BOT_USERNAME`, `SHOP_PLACE` (e.g. "our shop on Bole Road, next to …") and `SHOP_PHONE`.
+4. **Your details:** in `wrangler.toml`, set `BOT_USERNAME` and your Telebirr or bank details. Shop address, phone, hours and location are already filled in.
 5. **Deploy:** Workers & Pages → Create → Import a repository → pick `hugs-kids`, leave the root directory empty. Deploy. Cloudflare shows the app's address (`https://hugs-kids.<your-account>.workers.dev`); put it in `CLUB_URL`.
 6. **Secrets:** in the worker's Settings → Variables, add `BOT_TOKEN` (from BotFather) and `WEBHOOK_SECRET` (any long random text).
 7. **Connect the bot:** open `https://<your-app-address>/setup?key=<WEBHOOK_SECRET>` once. Then message your bot `/whoami`, and add the number it replies with as `ADMIN_CHAT_ID`.

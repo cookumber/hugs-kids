@@ -97,6 +97,23 @@
         <label id="res-size-wrap" hidden>Size
           <select id="res-size"></select>
         </label>
+        <div class="howget" id="res-how" hidden>
+          <label class="check"><input type="radio" name="how" value="pickup" checked> Pick up at the shop</label>
+          <label class="check"><input type="radio" name="how" value="deliver"> 🛵 Deliver to me</label>
+        </div>
+        <div class="deliv" id="res-deliv" hidden>
+          <button class="btn btn--ghost" type="button" id="res-gps">📍 Use my location</button>
+          <label>Or choose your area
+            <select id="res-area"></select>
+          </label>
+          <p class="res-quote" id="res-quote" hidden></p>
+          <label>Delivery address
+            <input id="res-addr" autocomplete="street-address" maxlength="200" placeholder="Building, street, landmark, floor">
+          </label>
+          <label>Phone for the delivery (optional)
+            <input id="res-dphone" type="tel" autocomplete="tel" maxlength="16" placeholder="Your Telegram number if empty">
+          </label>
+        </div>
         <p class="res-amount" id="res-amount"></p>
         <div class="res-accounts" id="res-accounts"></div>
         <div id="res-paid" hidden>

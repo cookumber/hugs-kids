@@ -275,7 +275,7 @@
     $("v-cat").textContent = it.category || "";
     $("v-name").textContent = it.name;
     $("v-price").textContent = it.price || "";
-    $("v-note").textContent = it.note || "Come and try it on at " + shopPlace() + ".";
+    $("v-note").textContent = it.note || "Come and try it on at " + shopPlace() + "." + openText();
     $("v-excl").hidden = !it.exclusive;
     $("v-sizes-wrap").hidden = !(it.sizes || []).length;
     $("v-sizes").innerHTML = (it.sizes || []).map(function (z) { return "<span>" + esc(z) + "</span>"; }).join("");
@@ -411,16 +411,96 @@
 
   /* ---------- Reserve (free hold to try in store, or pay first if payment accounts are set) ---------- */
   function shopPlace() { return (payInfo && payInfo.place) || "the shop"; }
+  function openText() { return payInfo && payInfo.hours ? " We're open " + payInfo.hours + "." : ""; }
+  function holdText() { return payInfo && payInfo.hold_days ? "We hold it for " + payInfo.hold_days + " days after we confirm." : "We keep it for you until you pick it up."; }
+
+  /* ---------- Delivery: fee by straight-line distance from the shop ---------- */
+  var deliv = { on: false, lat: null, lng: null, area: "", fee: null, km: null };
+  function kmBetween(aLat, aLng, bLat, bLng) {
+    var R = 6371, rad = Math.PI / 180, dLat = (bLat - aLat) * rad, dLng = (bLng - aLng) * rad;
+    var h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.pow(Math.sin(dLng / 2), 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function feeFor(d) {
+    var c = payInfo.delivery;
+    if (d > c.max_km) return null;
+    return Math.max(c.base, Math.round((c.base + c.per_km * d) / 50) * 50);
+  }
+  function birr(n) { return Math.round(n).toLocaleString("en-US") + " Birr"; }
+  function showQuote() {
+    var q = $("res-quote");
+    if (!deliv.on || (deliv.lat == null && !deliv.area)) { q.hidden = true; refreshAmount(); return; }
+    q.hidden = false;
+    q.classList.toggle("is-far", deliv.fee == null && deliv.km != null);
+    q.textContent = deliv.km == null ? "We'll work out the fee for " + deliv.area + " when you send it."
+      : deliv.fee == null ? "That's more than " + payInfo.delivery.max_km + " km from the shop. Please call us and we'll work it out."
+      : "About " + deliv.km.toFixed(1) + " km from the shop · delivery " + birr(deliv.fee);
+    refreshAmount();
+  }
+  function refreshAmount() {
+    if (!current) return;
+    var fee = deliv.on && deliv.fee ? deliv.fee : 0;
+    if (paidMode()) $("res-amount").textContent = amountText(current.price, fee);
+    else $("res-amount").textContent = deliv.on
+      ? (fee ? "Delivery " + birr(fee) + ". We'll confirm in Telegram and call before we come." : "Choose your location to see the delivery fee.")
+      : "Free. We put it aside so you can come and try it on.";
+  }
+  function setHow(v) {
+    deliv.on = v === "deliver";
+    $("res-deliv").hidden = !deliv.on;
+    showQuote();
+  }
+  function resetDeliv() {
+    deliv = { on: false, lat: null, lng: null, area: "", fee: null, km: null };
+    var d = payInfo && payInfo.delivery;
+    $("res-how").hidden = !d;
+    $("res-deliv").hidden = true;
+    $("res-gps").textContent = "📍 Use my location";
+    if (d) $("res-area").innerHTML = '<option value="">Choose your area</option>' + d.areas.map(function (a) { return "<option>" + esc(a) + "</option>"; }).join("");
+    $("res-quote").hidden = true;
+  }
+  $("res-how").addEventListener("change", function (e) { if (e.target.name === "how") setHow(e.target.value); });
+  $("res-area").addEventListener("change", function () {
+    deliv.area = this.value; deliv.lat = deliv.lng = null; deliv.km = null; deliv.fee = null;
+    $("res-gps").textContent = "📍 Use my location";
+    if (deliv.area) quoteArea(deliv.area);
+    else showQuote();
+  });
+  // The fee for an area comes from the server, which holds the area list.
+  async function quoteArea(area) {
+    var r = await api("/api/delivery-quote?area=" + encodeURIComponent(area));
+    if (deliv.area !== area) return;
+    if (r.status === 200) { deliv.km = r.data.km; deliv.fee = r.data.fee; }
+    showQuote();
+  }
+  $("res-gps").addEventListener("click", function () {
+    var b = this;
+    if (!navigator.geolocation) { b.textContent = "Location isn't available. Choose your area below."; return; }
+    b.disabled = true; b.textContent = "Finding you…";
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      b.disabled = false;
+      deliv.lat = pos.coords.latitude; deliv.lng = pos.coords.longitude; deliv.area = ""; $("res-area").value = "";
+      deliv.km = kmBetween(payInfo.delivery.lat, payInfo.delivery.lng, deliv.lat, deliv.lng);
+      deliv.fee = feeFor(deliv.km);
+      b.textContent = "📍 Using your location";
+      showQuote();
+    }, function () {
+      b.disabled = false; b.textContent = "Couldn't get your location. Choose your area below.";
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
   function paidMode() { return !!(payInfo && payInfo.paid); }
   function fmtDate(ts) {
     try { return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }); } catch (e) { return ""; }
   }
-  function amountText(price) {
+  function amountText(price, fee) {
+    fee = fee || 0;
     var pct = payInfo.deposit_percent || 100;
-    var n = parseFloat(String(price || "").replace(/[^0-9.]/g, ""));
-    if (!n) return pct < 100 ? "Pay a " + pct + "% deposit to hold it." : "Pay the price shown to hold it.";
-    var v = Math.round(n * pct / 100).toLocaleString("en-US");
-    return pct < 100 ? "Deposit to pay: " + v + " Birr (" + pct + "%). The rest at pickup." : "Amount to pay: " + v + " Birr";
+    var n = parseFloat(String(price || "").replace(/,/g, "").replace(/[^0-9.]/g, ""));
+    var plus = fee ? " + " + fee.toLocaleString("en-US") + " Birr delivery" : "";
+    if (!n) return (pct < 100 ? "Pay a " + pct + "% deposit" : "Pay the price shown") + plus + ".";
+    var v = Math.round(n * pct / 100);
+    return pct < 100 ? "Deposit to pay: " + (v + fee).toLocaleString("en-US") + " Birr (" + pct + "%" + plus + "). The rest when you get it."
+      : "Amount to pay: " + (v + fee).toLocaleString("en-US") + " Birr" + (fee ? " (" + v.toLocaleString("en-US") + " + " + fee.toLocaleString("en-US") + " delivery)" : "");
   }
   function setupReserve(it) {
     var form = $("res-form"), st = $("v-status"), btn = $("v-reserve");
@@ -429,11 +509,17 @@
     if (it.my_reservation) {
       var mr = it.my_reservation;
       st.hidden = false;
+      var sz = mr.size ? " in size " + mr.size : "";
+      var until = mr.hold_until ? " until " + fmtDate(mr.hold_until) : "";
       st.textContent = mr.status === "confirmed"
-        ? (mr.gift_name
-          ? "🎁 Held for " + mr.gift_name + (mr.size ? " in size " + mr.size : "") + " until " + fmtDate(mr.hold_until) + ". They give their name and pickup code #" + mr.id + " at " + shopPlace() + "."
-          : "🧸 Held for you" + (mr.size ? " in size " + mr.size : "") + " until " + fmtDate(mr.hold_until) + ". Come to " + shopPlace() + " and give pickup code #" + mr.id + ".")
-        : (paidMode() ? "We received your payment details and will confirm shortly." : "We got your reservation" + (mr.size ? " for size " + mr.size : "") + ". We'll confirm in Telegram once it's put aside.") + (mr.gift_name ? " It will be held for " + mr.gift_name + "." : "");
+        ? (mr.delivery
+          ? "🛵 Confirmed" + sz + ". We'll deliver it to " + (mr.del_address || "you") + " and call before we arrive."
+          : mr.gift_name
+          ? "🎁 Ready for " + mr.gift_name + sz + until + ". They give their name and pickup code #" + mr.id + " at " + shopPlace() + "." + openText()
+          : "🧸 Ready for you" + sz + until + " at " + shopPlace() + ". Pickup code #" + mr.id + "." + openText())
+        : (paidMode() ? "We received your payment details and will confirm shortly."
+          : mr.delivery ? "We got your delivery request" + (mr.size ? " for size " + mr.size : "") + ". We'll confirm in Telegram."
+          : "We got your reservation" + (mr.size ? " for size " + mr.size : "") + ". We'll confirm in Telegram once it's put aside.") + (mr.gift_name ? " It will be held for " + mr.gift_name + "." : "");
       return;
     }
     if (it.reserved) { st.hidden = false; st.textContent = "Sold out for now. Tap below and we'll tell you when it's back."; return; }
@@ -448,22 +534,23 @@
     $("res-size-wrap").hidden = !sizes.length;
     $("res-size").innerHTML = '<option value="">Choose a size</option>' + sizes.map(function (z) { return "<option>" + esc(z) + "</option>"; }).join("");
     $("res-paid").hidden = !paidMode();
+    resetDeliv();
     if (!paidMode()) {
-      $("res-amount").textContent = "Free. We put it aside so you can come and try it on.";
+      refreshAmount();
       $("res-accounts").innerHTML = "";
-      $("res-note").textContent = "We hold it for " + (payInfo.hold_days || 2) + " days after we confirm. Pay in store only if you love it.";
+      $("res-note").textContent = holdText() + " Pay when you get it.";
       $("res-giftbox").hidden = true;
       $("res-form").hidden = false;
       $("res-submit").textContent = "Reserve it";
       return;
     }
     $("res-submit").textContent = "Send for confirmation";
-    $("res-amount").textContent = amountText(it.price);
+    refreshAmount();
     var acc = [];
     if (payInfo.telebirr) acc.push("<div><span>Telebirr</span>" + esc(payInfo.telebirr) + "</div>");
     (payInfo.banks || []).forEach(function (b) { acc.push("<div><span>Bank</span>" + esc(b) + "</div>"); });
     $("res-accounts").innerHTML = acc.join("");
-    $("res-note").textContent = "After we confirm, we hold it for " + (payInfo.hold_days || 3) + " days.";
+    $("res-note").textContent = holdText();
     $("res-giftbox").hidden = true;
     $("res-form").hidden = false;
     (sizes.length ? $("res-size") : $("res-txn")).focus();
@@ -492,6 +579,15 @@
     var fd = new FormData();
     fd.append("productId", current.id);
     fd.append("size", size);
+    if (deliv.on) {
+      if (deliv.lat == null && !deliv.area) { err.textContent = "Please share your location or choose your area for delivery."; err.hidden = false; sub.disabled = false; sub.textContent = label; return; }
+      if (deliv.km != null && deliv.fee == null) { err.textContent = "That's too far for our delivery. Please call us."; err.hidden = false; sub.disabled = false; sub.textContent = label; return; }
+      if (!$("res-addr").value.trim()) { err.textContent = "Please tell us where to deliver (building, street, landmark)."; err.hidden = false; sub.disabled = false; sub.textContent = label; return; }
+      fd.append("delivery", "1");
+      if (deliv.lat != null) { fd.append("lat", deliv.lat); fd.append("lng", deliv.lng); } else fd.append("area", deliv.area);
+      fd.append("address", $("res-addr").value.trim());
+      fd.append("dphone", $("res-dphone").value.trim());
+    }
     if (paidMode()) { fd.append("txn", $("res-txn").value); fd.append("proof", await shrink(f), "proof.jpg"); }
     var gift = $("res-gift").checked;
     if (gift) {
@@ -506,7 +602,7 @@
     var d = await r.json().catch(function () { return {}; });
     sub.disabled = false; sub.textContent = label;
     if (!r.ok) { err.textContent = d.error && d.error.length > 12 ? d.error : "Something went wrong, please try again or call us."; err.hidden = false; return; }
-    current.my_reservation = { id: d.id, status: "pending", size: size || null, gift_name: gift ? $("res-gname").value.trim() : null };
+    current.my_reservation = { id: d.id, status: "pending", size: size || null, delivery: deliv.on, del_address: deliv.on ? $("res-addr").value.trim() : null, gift_name: gift ? $("res-gname").value.trim() : null };
     current.available = Math.max(0, (current.available || 1) - 1);
     if (current.available <= 0) current.reserved = true;
     $("res-form").hidden = true;
