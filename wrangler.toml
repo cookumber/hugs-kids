@@ -24,7 +24,7 @@ id = "PASTE-KV-NAMESPACE-ID-HERE"
 [vars]
 BOT_USERNAME = ""                      # your bot's username without @, e.g. HugsKidsBot
 SHOP_PLACE = "Town Square Mall, 1st Floor, Shop 102, 22 Mazoria"   # where people pick up and try on
-SHOP_PHONE = "+2519118999242"         # shown in the app and bot messages
+SHOP_PHONE = "+251 911 899 242"        # shown in the app and bot messages
 SHOP_HOURS = "Monday to Saturday, 9 am to 8 pm"
 CLUB_URL = ""                          # the app's address once deployed, e.g. https://hugs-kids.yourname.workers.dev
 SCRAPE_LIMIT = "120"                   # photo views allowed per 10 minutes before an account is paused
@@ -44,7 +44,7 @@ DELIVERY_MAX_KM = "15"                 # farther than this: "please call us"
 
 # Payment: fill in Telebirr and/or a bank account and members pay in full (item + delivery) before you confirm.
 # With both empty, members reserve without paying first.
-PAY_TELEBIRR = ""                      # e.g. "0911 000 000 (Aman ...)"
+PAY_TELEBIRR = "+251 911 899 242 (Hugs Kids)"   # members pay item + delivery here before you confirm
 PAY_BANKS = ""                         # e.g. "CBE 1000123456789 (Aman ...)". Separate several with ;
 DEPOSIT_PERCENT = "100"                # 100 = full payment, 30 = 30% deposit
 
