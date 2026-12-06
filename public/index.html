@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Hugs Kids members app: prices, new arrivals and exclusive imports.">
+  <title>Hugs Kids</title>
+  <meta name="theme-color" content="#c8262f">
+  <link rel="icon" type="image/svg+xml" href="/img/icon.svg">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Hugs Kids">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <!-- Login -->
+  <section class="screen" id="s-login" hidden>
+    <h1 class="mark mark--big" aria-label="Hugs Kids Wear"><b aria-hidden="true">HU<span class="g">G<img src="/img/bear.svg" alt=""></span>S</b><small aria-hidden="true">KIDS WEAR</small></h1>
+    <h2 id="login-title">Members club</h2>
+    <p class="lead" id="login-lead">Prices, new arrivals and our exclusive imports, for Hugs Kids families.</p>
+    <a class="btn btn--main" id="tg-link" href="#" target="_blank" rel="noopener">Continue with Telegram</a>
+    <p class="small">We'll ask you to share your phone number in Telegram, then we approve you. It usually takes a few minutes during shop hours.</p>
+  </section>
+
+  <!-- Waiting -->
+  <section class="screen" id="s-wait" hidden>
+    <img class="mono" src="/img/bear.svg" alt="" width="64" height="52">
+    <h1 id="wait-title">Waiting for approval</h1>
+    <p class="lead" id="wait-text">Thank you! We'll approve you shortly. This page updates by itself.</p>
+    <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <a class="btn btn--ghost" id="tg-again" href="#" target="_blank" rel="noopener">Open Telegram again</a>
+    <button class="link" id="restart" type="button">Start over</button>
+  </section>
+
+  <div class="ptr" id="ptr" aria-hidden="true"><span class="ptr__spin"></span><span id="ptr-text">Pull to refresh</span></div>
+
+  <!-- Catalog -->
+  <section id="s-app" hidden>
+    <header class="bar">
+      <h1 class="mark" aria-label="Hugs Kids Wear"><b aria-hidden="true">HU<span class="g">G<img src="/img/bear.svg" alt=""></span>S</b><small aria-hidden="true">KIDS WEAR</small></h1>
+      <span class="bar__name"></span>
+      <span class="badge" id="tier" hidden>VIP</span>
+      <button class="bell" id="bell" type="button" aria-label="Alerts" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
+        <i class="bell__dot" id="bell-dot" hidden></i>
+      </button>
+      <button class="link" id="logout" type="button">Log out</button>
+    </header>
+    <!-- Alerts: opt-in, iPhone install steps, or turn off -->
+    <div class="alerts" id="alerts" hidden>
+      <button class="alerts__x" id="alerts-x" type="button" aria-label="Close">×</button>
+      <p class="alerts__title" id="alerts-title"></p>
+      <p class="alerts__text" id="alerts-text"></p>
+      <ol class="alerts__steps" id="alerts-steps" hidden>
+        <li>Tap the <b>Share</b> button <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 2 7.5 6.5l1.4 1.4L11 5.8V15h2V5.8l2.1 2.1 1.4-1.4L12 2Zm-7 9v10h14V11h-3v2h1v6H7v-6h1v-2H5Z"/></svg> at the bottom of Safari</li>
+        <li>Choose <b>Add to Home Screen</b></li>
+        <li>Open <b>Hugs Kids</b> from your home screen and tap the bell</li>
+      </ol>
+      <button class="btn btn--main" id="alerts-on" type="button">Turn on alerts</button>
+      <button class="link" id="alerts-off" type="button" hidden>Turn off alerts on this phone</button>
+    </div>
+    <div class="search"><input id="q" type="search" placeholder="Search dresses, shoes, sizes…" aria-label="Search"></div>
+    <div class="chips" id="chips"></div>
+    <div class="chips chips--sizes" id="sizechips" hidden></div>
+    <main class="grid" id="grid"></main>
+    <p class="empty" id="empty" hidden>Nothing here yet. New arrivals are on their way 🧸</p>
+  </section>
+
+  <dialog class="viewer" id="viewer">
+    <button class="viewer__close" type="button" data-close aria-label="Close">×</button>
+    <div class="frame" id="v-frame">
+      <canvas id="viewer-canvas"></canvas>
+      <canvas id="viewer-canvas2" aria-hidden="true"></canvas>
+      <button class="arrow arrow--prev" type="button" data-go="-1" aria-label="Previous photo">‹</button>
+      <button class="arrow arrow--next" type="button" data-go="1" aria-label="Next photo">›</button>
+    </div>
+    <div class="thumbs" id="v-thumbs"></div>
+    <div class="viewer__body">
+      <p class="eyebrow" id="v-cat"></p>
+      <h2 id="v-name"></h2>
+      <p class="excl" id="v-excl" hidden><b>Only at Hugs Kids.</b> We import this ourselves, in small numbers. When it's gone, it's gone.</p>
+      <p class="early" id="v-early" hidden></p>
+      <p class="price" id="v-price"></p>
+      <p class="muted" id="v-note"></p>
+      <div class="sizes" id="v-sizes-wrap" hidden><p class="eyebrow">Sizes</p><div class="sizes__list" id="v-sizes"></div></div>
+      <p class="res-status" id="v-status" hidden></p>
+      <button class="btn btn--main" type="button" id="v-reserve" hidden>Reserve to try in store</button>
+      <button class="btn btn--ghost wish" type="button" id="v-wish"><span class="wish__heart">♡</span> <span id="v-wish-text">Save to my wishlist</span></button>
+      <form class="res-form" id="res-form" hidden>
+        <p class="eyebrow">Reserve this item</p>
+        <label id="res-size-wrap" hidden>Size
+          <select id="res-size"></select>
+        </label>
+        <p class="res-amount" id="res-amount"></p>
+        <div class="res-accounts" id="res-accounts"></div>
+        <div id="res-paid" hidden>
+        <label>Transaction number
+          <input name="txn" id="res-txn" autocomplete="off" placeholder="e.g. DCK7Q2XZ9A">
+        </label>
+        <label>Payment screenshot
+          <input type="file" id="res-file" accept="image/*">
+        </label>
+        </div>
+        <label class="check"><input type="checkbox" id="res-gift"> 🎁 It's a gift, someone else will pick it up</label>
+        <div class="gift" id="res-giftbox" hidden>
+          <label>Their name
+            <input id="res-gname" autocomplete="off" maxlength="60" placeholder="e.g. Hana Bekele">
+          </label>
+          <label>Their phone number
+            <input id="res-gphone" type="tel" autocomplete="off" maxlength="16" placeholder="09… or +2519…">
+          </label>
+          <label>Note for us (optional)
+            <input id="res-gnote" autocomplete="off" maxlength="200" placeholder="e.g. Please gift-wrap it">
+          </label>
+          <p class="small">We hold it in their name. They give their name and the pickup code at the shop.</p>
+        </div>
+        <p class="res-error" id="res-error" hidden></p>
+        <button class="btn btn--main" type="submit" id="res-submit">Send for confirmation</button>
+        <p class="small" id="res-note"></p>
+      </form>
+      <a class="btn btn--ghost" id="v-call" href="#" hidden>Call us</a>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
