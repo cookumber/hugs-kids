@@ -2,6 +2,7 @@
    device limits, members-only photos and scraper alerts. */
 
 import { vapidKeys, sendPush, validEndpoint } from "./push.js";
+import { AREAS, deliveryConfig, quote } from "./delivery.js";
 
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -18,6 +19,11 @@ const json = (data, status = 200, headers = {}) =>
 const TIER_RANK = { customer: 1, vip: 2 };
 const place = (env) => env.SHOP_PLACE || "the Hugs Kids shop";
 const phone = (env) => env.SHOP_PHONE || "the shop";
+const hours = (env) => env.SHOP_HOURS || "";
+// HOLD_DAYS = 0: paid items are kept until collected, and we never mention a deadline.
+const holdDays = (env) => Math.max(0, parseInt(env.HOLD_DAYS ?? "0", 10) || 0);
+const remindDays = (env) => Math.max(1, parseInt(env.REMIND_DAYS || "3", 10) || 3);
+const birr = (n) => `${Math.round(n).toLocaleString("en-US")} Birr`;
 // "2T 3T, 4T" -> "2T,3T,4T"; "4-5" stays a size. Empty -> null (one size).
 const parseSizes = (txt) => {
   const list = String(txt || "").split(/[,\s/]+/).map((x) => x.trim().replace(/–/g, "-")).filter(Boolean).slice(0, 20);
@@ -46,6 +52,11 @@ export default {
       if (p === "/api/catalog") return catalog(s, env);
       if (p.startsWith("/api/photo/")) return photo(s, decodeURIComponent(p.slice(11)), env);
       if (p === "/api/pay-info") return payInfo(env);
+      if (p === "/api/delivery-quote") {
+        const c = deliveryConfig(env), area = AREAS.find((x) => x[0] === url.searchParams.get("area"));
+        if (!c.on || !area) return json({ error: "not found" }, 404);
+        return json(quote(c, area[1], area[2]));
+      }
       if (p === "/api/reserve" && req.method === "POST") return reserve(s, req, env);
       if (p === "/api/push/key") return json({ key: (await vapidKeys(env)).pub });
       if (p === "/api/push/subscribe" && req.method === "POST") return pushSubscribe(s, req, env);
@@ -68,37 +79,49 @@ export default {
   },
 };
 
-/* 9:00 AM Addis Ababa: tell members whose hold ends within a day, and remind
-   the owner about holds that have run out. */
+/* 9:00 AM Addis Ababa.
+   Pickups: every REMIND_DAYS days, remind the member that their item is waiting (no deadline is
+   mentioned when HOLD_DAYS is 0). With HOLD_DAYS set, remind the day before and tell the owner
+   when a hold has run out.
+   Deliveries: remind the owner about confirmed deliveries that aren't marked delivered yet. */
 async function dailyHolds(env) {
+  await ensureClubTables(env);
   const t = now();
-  const { results: soon } = await env.DB.prepare(
-    `SELECT r.id, r.user_id, r.hold_until, r.gift_name, p.name pname, u.tg_id FROM reservations r
+  const every = remindDays(env) * DAY - 3600;
+  const { results: waiting } = await env.DB.prepare(
+    `SELECT r.id, r.user_id, r.hold_until, r.gift_name, r.size, p.name pname, u.tg_id FROM reservations r
      JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
-     WHERE r.status = 'confirmed' AND r.reminded = 0 AND r.hold_until >= ? AND r.hold_until < ?`
-  ).bind(t, t + 36 * 3600).all();
-  for (const r of soon) {
-    const when = fmtDay(r.hold_until);
+     WHERE r.status = 'confirmed' AND r.delivery = 0 AND COALESCE(r.last_reminded, r.created_at) < ?`
+  ).bind(t - every).all();
+  for (const r of waiting) {
     const forWho = r.gift_name ? ` for ${r.gift_name}` : "";
-    await pushUser(env, r.user_id, {
-      title: "Your hold ends soon",
-      body: `${r.pname}${forWho} is held until ${when}. Pick it up at ${place(env)}.`,
-      url: "/?mine=1", tag: "hold-" + r.id,
-    });
-    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `⏰ Reminder: ${r.pname}${forWho} is held for you until ${when}. See you at ${place(env)} 🧸` });
-    await env.DB.prepare("UPDATE reservations SET reminded = 1 WHERE id = ?").bind(r.id).run();
+    const item = `${r.pname}${r.size ? " (size " + r.size + ")" : ""}`;
+    const open = hours(env) ? ` We're open ${hours(env)}.` : "";
+    const until = r.hold_until && holdDays(env) ? ` It's held until ${fmtDay(r.hold_until)}.` : "";
+    const body = `${item}${forWho} is ready for you at ${place(env)}.${until}${open} Pickup code #${r.id}.`;
+    await pushUser(env, r.user_id, { title: "Your item is waiting 🧸", body, url: "/?mine=1", tag: "hold-" + r.id });
+    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `🧸 Reminder: ${body}\nCan't come in? Call us on ${phone(env)} and we can deliver it.` });
+    await env.DB.prepare("UPDATE reservations SET last_reminded = ? WHERE id = ?").bind(t, r.id).run();
   }
 
-  const { results } = await env.DB.prepare(
-    `SELECT r.id, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
+  if (holdDays(env)) {
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
+       JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
+       WHERE r.status = 'confirmed' AND r.delivery = 0 AND r.hold_until IS NOT NULL AND r.hold_until < ?`
+    ).bind(t).all();
+    for (const r of results) {
+      await notifyAdmins(env, { text: `⏰ Hold ended: ${r.pname} for ${who(r)}. Did they collect it?`, reply_markup: resButtons(r.id, "confirmed") });
+    }
+  }
+
+  const { results: dels } = await env.DB.prepare(
+    `SELECT r.id, r.del_area, p.name pname, u.name, u.phone FROM reservations r
      JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
-     WHERE r.status = 'confirmed' AND r.hold_until < ?`
-  ).bind(t).all();
-  for (const r of results) {
-    await notifyAdmins(env, {
-      text: `⏰ Hold ended: ${r.pname} for ${who(r)}. Did they collect it?`,
-      reply_markup: resButtons(r.id, "confirmed"),
-    });
+     WHERE r.status = 'confirmed' AND r.delivery = 1 AND r.created_at < ?`
+  ).bind(t - DAY).all();
+  for (const r of dels) {
+    await notifyAdmins(env, { text: `🛵 Not marked delivered yet: #${r.id} ${r.pname} for ${who(r)}${r.del_area ? " · " + r.del_area : ""}.`, reply_markup: resButtons(r.id, "confirmed", true, true) });
   }
 }
 
@@ -139,6 +162,15 @@ async function ensureClubTables(env) {
     "ALTER TABLE products ADD COLUMN sizes TEXT",
     "ALTER TABLE products ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE reservations ADD COLUMN size TEXT",
+    // Delivery instead of pickup
+    "ALTER TABLE reservations ADD COLUMN delivery INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE reservations ADD COLUMN del_lat REAL",
+    "ALTER TABLE reservations ADD COLUMN del_lng REAL",
+    "ALTER TABLE reservations ADD COLUMN del_area TEXT",
+    "ALTER TABLE reservations ADD COLUMN del_address TEXT",
+    "ALTER TABLE reservations ADD COLUMN del_phone TEXT",
+    "ALTER TABLE reservations ADD COLUMN del_fee INTEGER",
+    "ALTER TABLE reservations ADD COLUMN last_reminded INTEGER",
   ];
   for (const c of cols) { try { await env.DB.prepare(c).run(); } catch (e) { /* already there */ } }
   clubTablesReady = true;
@@ -420,7 +452,7 @@ async function catalog(s, env) {
   for (const e of extra) (byId[e.product_id] = byId[e.product_id] || []).push(e.photo_key);
   await ensureReservationTables(env);
   const { results: mine } = await env.DB.prepare(
-    "SELECT id, product_id, status, hold_until, gift_name, size FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
+    "SELECT id, product_id, status, hold_until, gift_name, size, delivery, del_address FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
   ).bind(s.id).all();
   const mineBy = {};
   for (const r of mine) mineBy[r.product_id] = r;
@@ -429,7 +461,7 @@ async function catalog(s, env) {
     it.available = avail[it.id] ?? 0;
     if (it.available <= 0) it.reserved = true;
     const r = mineBy[it.id];
-    if (r) it.my_reservation = { id: r.id, status: r.status, hold_until: r.hold_until, gift_name: r.gift_name || null, size: r.size || null };
+    if (r) it.my_reservation = { id: r.id, status: r.status, hold_until: r.hold_until, gift_name: r.gift_name || null, size: r.size || null, delivery: !!r.delivery, del_address: r.del_address || null };
     it.wished = wishSet.has(it.id);
     // VIP early access: still hidden from everyone else until public_at.
     if (it.min_tier !== "vip" && it.public_at > t) it.early_until = it.public_at;
@@ -662,15 +694,15 @@ async function onMessage(m, env) {
   if (text === "/reservations") {
     await ensureClubTables(env);
     const { results } = await env.DB.prepare(
-      `SELECT r.id, r.status, r.txn, r.size, r.hold_until, r.gift_name, r.gift_phone, p.name pname, u.name, u.phone FROM reservations r
+      `SELECT r.id, r.status, r.txn, r.size, r.delivery, r.del_address, r.del_area, r.hold_until, r.gift_name, r.gift_phone, p.name pname, u.name, u.phone FROM reservations r
        JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
        WHERE r.status IN ('pending','confirmed') ORDER BY r.id DESC`
     ).all();
     if (!results.length) return tg(env, "sendMessage", { chat_id: chat, text: "No open reservations." });
     for (const r of results) {
       await tg(env, "sendMessage", { chat_id: chat,
-        text: `#${r.id} ${r.pname}${r.size ? " · size " + r.size : ""} · ${who(r)}${r.gift_name ? ` · 🎁 for ${r.gift_name} (${r.gift_phone})` : ""} · ${r.status === "pending" ? "waiting for you" + (r.txn ? " (txn " + r.txn + ")" : "") : "held"}`,
-        reply_markup: resButtons(r.id, r.status, !!r.txn) });
+        text: `#${r.id} ${r.pname}${r.size ? " · size " + r.size : ""}${r.delivery ? " · 🛵 " + (r.del_address || r.del_area || "delivery") : ""} · ${who(r)}${r.gift_name ? ` · 🎁 for ${r.gift_name} (${r.gift_phone})` : ""} · ${r.status === "pending" ? "waiting for you" + (r.txn ? " (txn " + r.txn + ")" : "") : "held"}`,
+        reply_markup: resButtons(r.id, r.status, !!r.txn, !!r.delivery) });
     }
     return;
   }
@@ -792,12 +824,13 @@ async function availability(env) {
 const banks = (env) => String(env.PAY_BANKS || "").split(";").map((x) => x.trim()).filter(Boolean);
 const payEnabled = (env) => Boolean(String(env.PAY_TELEBIRR || "").trim() || banks(env).length);
 
-function amountFor(env, price) {
+function amountFor(env, price, fee = 0) {
   const pct = Math.min(100, Math.max(1, parseInt(env.DEPOSIT_PERCENT || "100", 10) || 100));
-  const n = parseFloat(String(price || "").replace(/[^0-9.]/g, ""));
-  if (!n) return pct === 100 ? "" : `${pct}% of the price`;
+  const n = parseFloat(String(price || "").replace(/,/g, "").replace(/[^0-9.]/g, ""));
+  const plusFee = fee ? ` + ${birr(fee)} delivery` : "";
+  if (!n) return pct === 100 ? (fee ? `price${plusFee}` : "") : `${pct}% of the price${plusFee}`;
   const v = Math.round((n * pct) / 100);
-  return `${v.toLocaleString("en-US")} Birr${pct < 100 ? ` (${pct}% deposit)` : ""}`;
+  return pct < 100 ? `${birr(v + fee)} (${pct}% deposit${plusFee})` : `${birr(v + fee)}${fee ? ` (incl. ${birr(fee)} delivery)` : ""}`;
 }
 
 function payInfo(env) {
@@ -809,13 +842,19 @@ function payInfo(env) {
     telebirr: String(env.PAY_TELEBIRR || "").trim(),
     banks: banks(env),
     deposit_percent: parseInt(env.DEPOSIT_PERCENT || "100", 10) || 100,
-    hold_days: parseInt(env.HOLD_DAYS || "3", 10) || 3,
+    hold_days: holdDays(env),
+    hours: hours(env),
+    delivery: (() => { const c = deliveryConfig(env); return c.on ? { lat: c.lat, lng: c.lng, base: c.base, per_km: c.perKm, max_km: c.maxKm, areas: AREAS.map((a) => a[0]) } : null; })(),
   });
 }
 
-function resButtons(id, status, paid = true) {
+function resButtons(id, status, paid = true, delivery = false) {
+  if (status === "confirmed" && delivery) return { inline_keyboard: [[
+    { text: "Delivered", callback_data: `r:${id}:done` },
+    { text: "Cancel delivery", callback_data: `r:${id}:rel` },
+  ]] };
   if (status === "pending") return { inline_keyboard: [[
-    { text: paid ? "✅ Confirm payment" : "✅ Confirm hold", callback_data: `r:${id}:ok` },
+    { text: paid ? "✅ Confirm payment" : delivery ? "✅ Confirm delivery" : "✅ Confirm hold", callback_data: `r:${id}:ok` },
     { text: "❌ Reject", callback_data: `r:${id}:no` },
   ]] };
   return { inline_keyboard: [[
@@ -832,6 +871,22 @@ async function reserve(s, req, env) {
   const txn = paid ? String(form.get("txn") || "").trim().slice(0, 80) : "";
   const file = paid ? form.get("proof") : null;
   const size = String(form.get("size") || "").trim().slice(0, 20);
+  // Delivery: either the member's location or an area from the list.
+  const dcfg = deliveryConfig(env);
+  const delivery = dcfg.on && form.get("delivery") === "1";
+  let del = null;
+  if (delivery) {
+    const lat = parseFloat(form.get("lat")), lng = parseFloat(form.get("lng"));
+    const area = AREAS.find((a) => a[0] === String(form.get("area") || ""));
+    const useGps = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    if (!useGps && !area) return json({ error: "Please share your location or choose your area for delivery." }, 400);
+    const q = useGps ? quote(dcfg, lat, lng) : quote(dcfg, area[1], area[2]);
+    if (q.fee == null) return json({ error: `Sorry, that's more than ${dcfg.maxKm} km from the shop. Please call us on ${phone(env)} and we'll work it out.` }, 400);
+    const address = String(form.get("address") || "").trim().slice(0, 200);
+    const dphone = String(form.get("dphone") || "").replace(/[^\d+]/g, "").slice(0, 16);
+    if (!address) return json({ error: "Please tell us where to deliver (building, street, landmark)." }, 400);
+    del = { lat: useGps ? lat : null, lng: useGps ? lng : null, area: useGps ? null : area[0], address, phone: dphone || null, fee: q.fee, km: q.km };
+  }
   if (!productId) return json({ error: "not found" }, 404);
   if (paid && !txn) return json({ error: "Please enter the transaction number." }, 400);
   if (paid && (!file || typeof file === "string" || file.size > 4 * 1024 * 1024)) return json({ error: "Please attach the payment screenshot." }, 400);
@@ -858,23 +913,28 @@ async function reserve(s, req, env) {
   const proofKey = paid ? "r/" + rid(10) + ".jpg" : null;
   const buf = paid ? await file.arrayBuffer() : null;
   if (paid) await env.PHOTOS.put(proofKey, buf);
-  const amount = paid ? amountFor(env, p.price) : "";
+  const amount = paid ? amountFor(env, p.price, del ? del.fee : 0) : (del ? `${birr(del.fee)} delivery` : "");
   const r = await env.DB.prepare(
-    `INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at, gift_name, gift_phone, gift_note, size)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-  ).bind(productId, s.id, txn || null, proofKey, amount, now(), giftName || null, giftPhone || null, giftNote || null, size || null).first();
+    `INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at, gift_name, gift_phone, gift_note, size,
+       delivery, del_lat, del_lng, del_area, del_address, del_phone, del_fee)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+  ).bind(productId, s.id, txn || null, proofKey, amount, now(), giftName || null, giftPhone || null, giftNote || null, size || null,
+    del ? 1 : 0, del ? del.lat : null, del ? del.lng : null, del ? del.area : null, del ? del.address : null, del ? del.phone : null, del ? del.fee : null).first();
   await stockChanged(env, productId);
 
   const giftLine = gift ? `\n🎁 Gift: ${giftName} (${giftPhone}) picks it up${giftNote ? `\nNote: ${giftNote}` : ""}` : "";
   const sizeLine = size ? ` · size ${size}` : "";
+  const delLine = del ? `\n🛵 Deliver to: ${del.address}${del.area ? " (" + del.area + ")" : ""} · about ${del.km.toFixed(1)} km · fee ${birr(del.fee)}` +
+    (del.lat != null ? `\nMap: https://maps.google.com/?q=${del.lat.toFixed(6)},${del.lng.toFixed(6)}` : "") +
+    `\nPhone for delivery: ${del.phone || s.phone}` : "";
   if (!paid) {
     await notifyAdmins(env, {
-      text: `🧸 Reservation #${r.id} (to try in store)\n${p.name}${sizeLine}${p.price ? " · " + p.price : ""}\nFrom ${who(s)}${giftLine}\n\nPut it aside, then tap Confirm hold.`,
-      reply_markup: resButtons(r.id, "pending", false),
+      text: `🧸 Reservation #${r.id} (${del ? "delivery" : "to try in store"})\n${p.name}${sizeLine}${p.price ? " · " + p.price : ""}\nFrom ${who(s)}${giftLine}${delLine}\n\n${del ? "Arrange the delivery, then tap Confirm." : "Put it aside, then tap Confirm hold."}`,
+      reply_markup: resButtons(r.id, "pending", false, !!del),
     });
     return json({ ok: true, id: r.id });
   }
-  const caption = `🧾 Reservation #${r.id}\nTxn: ${txn}\n${p.name}${sizeLine}${amount ? " · " + amount : ""}\nFrom ${who(s)}${giftLine}\n\nCheck the transaction in your Telebirr/bank app before confirming.`;
+  const caption = `🧾 Reservation #${r.id}${del ? " (delivery)" : ""}\nTxn: ${txn}\n${p.name}${sizeLine}${amount ? " · " + amount : ""}\nFrom ${who(s)}${giftLine}${delLine}\n\nCheck the transaction in your Telebirr/bank app before confirming.`;
   if (env.TG_LOG) {
     console.log("TG sendPhoto", caption);
   } else {
@@ -882,7 +942,7 @@ async function reserve(s, req, env) {
       const fd = new FormData();
       fd.append("chat_id", id);
       fd.append("caption", caption);
-      fd.append("reply_markup", JSON.stringify(resButtons(r.id, "pending")));
+      fd.append("reply_markup", JSON.stringify(resButtons(r.id, "pending", true, !!del)));
       fd.append("photo", new Blob([buf], { type: file.type || "image/jpeg" }), "proof.jpg");
       await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: fd });
     }
@@ -898,27 +958,31 @@ async function onReservationButton(q, env, id, action) {
   ).bind(+id).first();
   if (!r) return "Reservation not found";
   await ensureClubTables(env);
-  const days = parseInt(env.HOLD_DAYS || "3", 10) || 3;
+  const days = holdDays(env);
   if (action === "ok") {
     if (r.status !== "pending") return `#${r.id} was already ${r.status}`;
-    const until = now() + days * DAY;
-    await env.DB.prepare("UPDATE reservations SET status = 'confirmed', hold_until = ? WHERE id = ?").bind(until, r.id).run();
-    const date = fmtDay(until);
-    const pickup = r.gift_name
-      ? `${r.gift_name} can pick it up at ${place(env)} until ${date}. They just give the name and pickup code #${r.id}.`
-      : `It's held for you until ${date}. See you at ${place(env)}.`;
+    const until = days ? now() + days * DAY : null;
+    await env.DB.prepare("UPDATE reservations SET status = 'confirmed', hold_until = ?, last_reminded = ? WHERE id = ?").bind(until, now(), r.id).run();
+    const date = until ? fmtDay(until) : "";
+    const open = hours(env) ? ` We're open ${hours(env)}.` : "";
+    const pickup = r.delivery
+      ? `We'll deliver it to ${r.del_address} and call ${r.del_phone || r.phone} before we arrive.`
+      : r.gift_name
+      ? `${r.gift_name} can pick it up at ${place(env)}${date ? " until " + date : ""}. They just give the name and pickup code #${r.id}.${open}`
+      : `It's ready for you at ${place(env)}${date ? " until " + date : ""}. Pickup code #${r.id}.${open}`;
     const what = r.txn ? "Payment confirmed" : "Reserved for you";
     const item = `${r.pname}${r.size ? " (size " + r.size + ")" : ""}`;
     await tg(env, "sendMessage", { chat_id: r.tg_id, text: `🧸 ${what}! ${item}${r.gift_name ? " (gift)" : ""}. ${pickup}` });
     await pushUser(env, r.user_id, { title: `${what} 🧸`, body: `${item}: ${pickup}`, url: "/?mine=1", tag: "res-" + r.id, urgent: true });
-    await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: resButtons(r.id, "confirmed") });
-    await notifyAdmins(env, { text: `${q.from.first_name || "A manager"}: confirmed ${r.txn ? "payment" : "hold"} for #${r.id} ${r.pname} (${who(r)}). Held until ${date}.` }, q.from.id);
+    await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: resButtons(r.id, "confirmed", !!r.txn, !!r.delivery) });
+    await notifyAdmins(env, { text: `${q.from.first_name || "A manager"}: confirmed ${r.txn ? "payment" : r.delivery ? "delivery" : "hold"} for #${r.id} ${r.pname} (${who(r)}).${date ? " Held until " + date + "." : ""}` }, q.from.id);
     return null;
   }
-  const map = { no: "rejected", done: "collected", rel: "released" };
+  const map = { no: "rejected", done: r.delivery ? "delivered" : "collected", rel: "released" };
   if (!map[action]) return null;
   if (r.status !== "pending" && r.status !== "confirmed") return `#${r.id} was already ${r.status}`;
   const stmts = [env.DB.prepare("UPDATE reservations SET status = ? WHERE id = ?").bind(map[action], r.id)];
+  if (action === "done" && r.delivery) stmts[0] = env.DB.prepare("UPDATE reservations SET status = 'collected' WHERE id = ?").bind(r.id);
   if (action === "done") stmts.push(env.DB.prepare("UPDATE products SET stock = MAX(0, stock - 1) WHERE id = ?").bind(r.product_id));
   await env.DB.batch(stmts);
   await stockChanged(env, r.product_id);
