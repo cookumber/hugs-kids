@@ -142,7 +142,7 @@
     if (sizeF) list = list.filter(function (i) { return !(i.sizes || []).length || i.sizes.indexOf(sizeF) >= 0; });
     if (query) {
       var q = query.toLowerCase();
-      list = list.filter(function (i) { return (i.name + " " + (i.category || "") + " " + (i.sizes || []).join(" ")).toLowerCase().indexOf(q) >= 0; });
+      list = list.filter(function (i) { return (i.name + " " + (i.category || "") + " " + (i.sizes || []).join(" ") + " " + (i.colors || []).join(" ")).toLowerCase().indexOf(q) >= 0; });
     }
     $("empty").textContent = query || sizeF ? "Nothing matches. Message us and we'll check the back room." : "Nothing here yet. New arrivals are on their way 🧸";
     $("empty").hidden = list.length > 0;
@@ -159,6 +159,7 @@
         '<span class="card__name">' + esc(i.name) + "</span>" +
         (i.price ? '<span class="card__price">' + esc(i.price) + "</span>" : "") +
         ((i.sizes || []).length ? '<span class="card__sizes">' + esc(i.sizes.join(" · ")) + "</span>" : "") +
+        ((i.colors || []).length > 1 ? '<span class="card__colors" aria-label="' + esc(i.colors.join(", ")) + '">' + i.colors.map(function (c) { return '<i style="' + swatchStyle(c) + '"></i>'; }).join("") + "</span>" : "") +
         '<span class="card__stock' + (i.reserved ? " is-out" : i.available <= 3 ? " is-low" : "") + '">' +
           (i.reserved ? "Sold out" : i.available === 1 ? "Last one" : i.available <= 3 ? "Only " + i.available + " left" : "In stock") + "</span>" +
         "</button>";
@@ -279,6 +280,8 @@
     $("v-excl").hidden = !it.exclusive;
     $("v-sizes-wrap").hidden = !(it.sizes || []).length;
     $("v-sizes").innerHTML = (it.sizes || []).map(function (z) { return "<span>" + esc(z) + "</span>"; }).join("");
+    selColor = "";
+    $("v-colors-wrap").hidden = !(it.colors || []).length;
     if (payInfo && payInfo.phone) { $("v-call").hidden = false; $("v-call").href = "tel:" + payInfo.phone.replace(/[^\d+]/g, ""); $("v-call").textContent = "Call us · " + payInfo.phone; }
     vKeys = it.photos && it.photos.length ? it.photos : [it.photo_key];
     resetFrame();
@@ -289,6 +292,7 @@
     }).join("") : "";
     $("v-frame").classList.toggle("is-many", vKeys.length > 1);
     current = it;
+    paintColors();
     setupReserve(it);
     setupWish(it);
     if (!$("viewer").open) $("viewer").showModal();
@@ -502,6 +506,49 @@
     return pct < 100 ? "Deposit to pay: " + (v + fee).toLocaleString("en-US") + " Birr (" + pct + "%" + plus + "). The rest when you get it."
       : "Amount to pay: " + (v + fee).toLocaleString("en-US") + " Birr" + (fee ? " (" + v.toLocaleString("en-US") + " + " + fee.toLocaleString("en-US") + " delivery)" : "");
   }
+  /* ---------- Colors: swatches in the viewer and the reserve form share one choice ---------- */
+  var selColor = "";
+  var COLORS = {
+    pink: "#f7a8c4", "light pink": "#fbd3e0", "hot pink": "#ff4fa0", rose: "#e8879c", blush: "#f6c9c4", fuchsia: "#d63aa8", magenta: "#d63aa8",
+    red: "#d9302f", maroon: "#7d1f2b", burgundy: "#7d1f2b", wine: "#6e1f33", coral: "#ff7f6a", peach: "#ffc2a1", orange: "#ff8a2a",
+    yellow: "#ffd23f", mustard: "#d9a520", gold: "#d4af37", cream: "#f6eedc", ivory: "#fbf6e9", beige: "#e6d5b8", khaki: "#c3b091", nude: "#e3bc9a",
+    brown: "#7b5134", tan: "#c99a6b", camel: "#c19a6b", chocolate: "#5a3825", green: "#3fae5a", mint: "#9ee5c8", sage: "#a9bfa0", olive: "#7a7d3a",
+    lime: "#b5e550", teal: "#1f9e9a", turquoise: "#33c6c4", aqua: "#6fdde0", blue: "#3f7fe0", "light blue": "#a9d2f5", "sky blue": "#8ecdf5", sky: "#8ecdf5",
+    "baby blue": "#bfe0f7", navy: "#1f2f5c", "navy blue": "#1f2f5c", denim: "#4f6d93", purple: "#8a4fd1", lilac: "#c8a8ee", lavender: "#d5c4f2", violet: "#8a4fd1",
+    grey: "#9a9ea6", gray: "#9a9ea6", "light grey": "#cfd2d6", "light gray": "#cfd2d6", "dark grey": "#55585e", "dark gray": "#55585e", silver: "#c4c8cd", charcoal: "#3d4045",
+    black: "#1d1d1f", white: "#ffffff", "off white": "#f7f3ea", "off-white": "#f7f3ea"
+  };
+  function swatchStyle(c) {
+    var k = String(c).toLowerCase(), hex = COLORS[k];
+    if (!hex) { var w = k.split(/[\s-]+/); for (var n = w.length - 1; n >= 0 && !hex; n--) hex = COLORS[w[n]]; }
+    if (/multi|rainbow|mix|print/.test(k)) return "background:conic-gradient(#ff6b6b,#ffd23f,#3fae5a,#3f7fe0,#8a4fd1,#ff6b6b)";
+    return "background:" + (hex || "repeating-linear-gradient(45deg,#eee 0 4px,#fff 4px 8px)");
+  }
+  function paintColors() {
+    var it = current, cs = (it && it.colors) || [];
+    var html = cs.map(function (c) {
+      var on = c === selColor;
+      return '<button type="button" class="swatch' + (on ? " is-on" : "") + '" role="radio" aria-checked="' + on + '" data-c="' + esc(c) + '">' +
+        '<i style="' + swatchStyle(c) + '"></i><span>' + esc(c) + "</span></button>";
+    }).join("");
+    $("v-colors").innerHTML = html; $("res-colors").innerHTML = html;
+    $("v-color-name").textContent = selColor ? " · " + selColor : "";
+    $("res-color-name").textContent = selColor ? ": " + selColor : "";
+  }
+  function pickColor(c) {
+    selColor = c; paintColors(); $("res-error").hidden = true;
+    var it = current, i = (it.colors || []).indexOf(c);
+    if (it.color_photos && i >= 0) {
+      var n = vKeys.indexOf(it.color_photos[i]);
+      if (n >= 0 && n !== vAt) slideTo(n > vAt ? 1 : -1, n);
+    }
+  }
+  ["v-colors", "res-colors"].forEach(function (id) {
+    $(id).addEventListener("click", function (e) {
+      var b = e.target.closest("[data-c]"); if (b) pickColor(b.getAttribute("data-c"));
+    });
+  });
+
   function setupReserve(it) {
     var form = $("res-form"), st = $("v-status"), btn = $("v-reserve");
     form.hidden = true; $("res-error").hidden = true; form.reset();
@@ -509,7 +556,7 @@
     if (it.my_reservation) {
       var mr = it.my_reservation;
       st.hidden = false;
-      var sz = mr.size ? " in size " + mr.size : "";
+      var sz = (mr.size ? " in size " + mr.size : "") + (mr.color ? (mr.size ? ", " : " in ") + mr.color : "");
       var until = mr.hold_until ? " until " + fmtDate(mr.hold_until) : "";
       st.textContent = mr.status === "confirmed"
         ? (mr.delivery
@@ -518,8 +565,8 @@
           ? "🎁 Ready for " + mr.gift_name + sz + until + ". They give their name and pickup code #" + mr.id + " at " + shopPlace() + "." + openText()
           : "🧸 Ready for you" + sz + until + " at " + shopPlace() + ". Pickup code #" + mr.id + "." + openText())
         : (paidMode() ? "We received your payment details and will confirm shortly."
-          : mr.delivery ? "We got your delivery request" + (mr.size ? " for size " + mr.size : "") + ". We'll confirm in Telegram."
-          : "We got your reservation" + (mr.size ? " for size " + mr.size : "") + ". We'll confirm in Telegram once it's put aside.") + (mr.gift_name ? " It will be held for " + mr.gift_name + "." : "");
+          : mr.delivery ? "We got your delivery request" + (sz ? " for the one" + sz : "") + ". We'll confirm in Telegram."
+          : "We got your reservation" + (sz ? " for the one" + sz : "") + ". We'll confirm in Telegram once it's put aside.") + (mr.gift_name ? " It will be held for " + mr.gift_name + "." : "");
       return;
     }
     if (it.reserved) { st.hidden = false; st.textContent = "Sold out for now. Tap below and we'll tell you when it's back."; return; }
@@ -533,6 +580,8 @@
     var sizes = it.sizes || [];
     $("res-size-wrap").hidden = !sizes.length;
     $("res-size").innerHTML = '<option value="">Choose a size</option>' + sizes.map(function (z) { return "<option>" + esc(z) + "</option>"; }).join("");
+    $("res-color-wrap").hidden = !(it.colors || []).length;
+    paintColors();
     $("res-paid").hidden = !paidMode();
     resetDeliv();
     if (!paidMode()) {
@@ -572,6 +621,7 @@
     var label = sub.textContent;
     var size = $("res-size").value;
     if ((current.sizes || []).length && !size) { err.textContent = "Please choose a size."; err.hidden = false; return; }
+    if ((current.colors || []).length && !selColor) { err.textContent = "Please choose a color."; err.hidden = false; $("res-colors").scrollIntoView({ block: "center", behavior: "smooth" }); return; }
     var f = $("res-file").files[0];
     if (paidMode() && !$("res-txn").value.trim()) { err.textContent = "Please enter the transaction number."; err.hidden = false; return; }
     if (paidMode() && !f) { err.textContent = "Please attach the payment screenshot."; err.hidden = false; return; }
@@ -579,6 +629,7 @@
     var fd = new FormData();
     fd.append("productId", current.id);
     fd.append("size", size);
+    fd.append("color", selColor);
     if (deliv.on) {
       if (deliv.lat == null && !deliv.area) { err.textContent = "Please share your location or choose your area for delivery."; err.hidden = false; sub.disabled = false; sub.textContent = label; return; }
       if (deliv.km != null && deliv.fee == null) { err.textContent = "That's too far for our delivery. Please call us."; err.hidden = false; sub.disabled = false; sub.textContent = label; return; }
@@ -602,7 +653,7 @@
     var d = await r.json().catch(function () { return {}; });
     sub.disabled = false; sub.textContent = label;
     if (!r.ok) { err.textContent = d.error && d.error.length > 12 ? d.error : "Something went wrong, please try again or call us."; err.hidden = false; return; }
-    current.my_reservation = { id: d.id, status: "pending", size: size || null, delivery: deliv.on, del_address: deliv.on ? $("res-addr").value.trim() : null, gift_name: gift ? $("res-gname").value.trim() : null };
+    current.my_reservation = { id: d.id, status: "pending", size: size || null, color: selColor || null, delivery: deliv.on, del_address: deliv.on ? $("res-addr").value.trim() : null, gift_name: gift ? $("res-gname").value.trim() : null };
     current.available = Math.max(0, (current.available || 1) - 1);
     if (current.available <= 0) current.reserved = true;
     $("res-form").hidden = true;
